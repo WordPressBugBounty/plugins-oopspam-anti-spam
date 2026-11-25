@@ -206,10 +206,8 @@ class WooSpamProtection
         foreach ($blocked_addresses as $blocked_address) {
             $blocked_address_lower = strtolower($blocked_address);
             if (strpos($full_address, $blocked_address_lower) !== false) {
-                // Check if user has completed orders before - don't block if they do
-                if (!empty($email) && $this->hasCompletedOrders($email)) {
-                    return false;
-                }
+                // A blocked billing address is an explicit deny-list entry, so it
+                // applies to every order, including customers with completed orders.
                 
                 // Check if we've already logged this order to prevent duplicates
                 $transient_key = 'oopspam_blocked_address_' . ($order_id ? $order_id : md5($email . $full_address . time()));
@@ -1200,6 +1198,30 @@ class WooSpamProtection
 
         // Include attribution fields in the raw entry.
         $attributionFields = $this->getOrderAttributionFields($order);
+
+        // Manual Moderation blocks (Settings → Manual Moderation → Blocked Emails/IPs,
+        // plus any order marked "Block as Spam") are hard blocks: they must win over
+        // the trusted-returning-customer shortcut below.
+        $blockedEmail = !empty($email) && oopspam_is_email_blocked($email);
+        $blockedIP = !empty($userIP) && oopspam_is_ip_blocked($userIP);
+
+        if ($blockedEmail || $blockedIP) {
+            $reason = $blockedEmail && $blockedIP
+                ? "Blocked Email and IP under the Manual Moderation"
+                : ($blockedEmail ? "Blocked Email under the Manual Moderation" : "Blocked IP under the Manual Moderation");
+
+            $frmEntry = [
+                "Score" => 6,
+                "Message" => $message,
+                "IP" => $userIP,
+                "Email" => $email,
+                "RawEntry" => json_encode($this->buildRawEntry($userIP, $email, $attributionFields)),
+                "FormId" => "WooCommerce",
+                "OrderMetadata" => $orderMetadata,
+            ];
+            oopspam_store_spam_submission($frmEntry, $reason);
+            return true;
+        }
 
         // First check if user has previous completed orders
         if (!empty($email)) {

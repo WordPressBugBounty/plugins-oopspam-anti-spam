@@ -4,7 +4,7 @@ Link: https://www.oopspam.com/
 Tags: spam, anti-spam, antispam, spam-protection, spam blocker
 Requires at least: 4.6
 Tested up to: 7.1
-Stable tag: 1.2.90
+Stable tag: 1.2.91
 License: GPLv3 or later
 License URI: https://www.gnu.org/licenses/gpl-3.0.html
 
@@ -125,6 +125,12 @@ For advanced configuration options and detailed usage instructions, visit our [W
 
 
 == Changelog ==
+= 1.2.91 =
+* **NEW:** Spam and Valid Entries now show the sender's country, reported by the oopspam API. Also included in CSV exports.
+* **FIX:** Removed the external IP geolocation service. Countries now come from the API and the Cloudflare header.
+* **FIX:** Saving the General tab no longer clears the country lists when "Do not analyze IP addresses" is enabled.
+* **FIX:** The `oopspam_check_for_spam` filter now honours `0` (ham) and logs a reason for filtered spam.
+* **FIX:** [WooCommerce] Blocked billing addresses and blocked emails/IPs now apply to returning customers too.
 = 1.2.90 =
 * **NEW:** Spam Entries now show whether an IP was blocked as a VPN or a data center, and a notice explains the block when such an entry is marked as not spam.
 * **FIX:** IPv6 addresses now work in the Blocked and Allowed IPs lists.

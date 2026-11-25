@@ -1,7 +1,7 @@
 <?php
 
 global $oopspam_db_version;
-$oopspam_db_version = '1.6';
+$oopspam_db_version = '1.7';
 
 function oopspam_db_install() {
 	global $wpdb;
@@ -18,6 +18,7 @@ function oopspam_db_install() {
         form_id varchar(50) NULL,
 		message TEXT NULL,
         ip varchar(100) NULL,
+		country varchar(2) NULL,
 		email varchar(100) NULL,
 		score int NULL,
         raw_entry MEDIUMTEXT NULL,
@@ -30,6 +31,7 @@ function oopspam_db_install() {
         form_id varchar(50) NULL,
 		message TEXT NULL,
         ip varchar(100) NULL,
+		country varchar(2) NULL,
 		email varchar(100) NULL,
 		score int NULL,
         raw_entry MEDIUMTEXT NULL,

@@ -627,9 +627,15 @@ class Ham_Entries extends \WP_List_Table {
 	}
 
     function column_ip($item) {
-        $ip = esc_html($item['ip']);
-        $country = $this->get_country_by_ip($ip);
-        return $ip . '<br>' . $country;
+        $ip = isset($item['ip']) ? $item['ip'] : '';
+
+        // Prefer the country stored with the entry (reported by the API) and only
+        // look one up for entries logged before that value was stored.
+        $country = !empty($item['country'])
+            ? $this->country_name($item['country'])
+            : $this->get_country_by_ip($ip);
+
+        return esc_html($ip) . '<br>' . $country;
     }
 
     private function get_country_by_ip($ip) {
@@ -642,43 +648,21 @@ class Ham_Entries extends \WP_List_Table {
             return 'Local IP';
         }
 
-        $args = array(
-            'timeout' => 5,
-            'redirection' => 5,
-            'httpversion' => '1.1',
-            'blocking' => true,
-            'sslverify' => true
-        );
+        return $this->country_name(oopspam_get_country_code_for_ip($ip));
+    }
 
-        $response = wp_remote_get("https://reallyfreegeoip.org/json/{$ip}", $args);
-        
-        if (is_wp_error($response)) {
-            if (defined('WP_DEBUG') && WP_DEBUG) {
-                error_log('IP Geolocation Error: ' . $response->get_error_message());
-            }
+    /** Map a stored country code to its display name. */
+    private function country_name($code) {
+
+        $code = oopspam_normalize_country_code($code);
+
+        if ('' === $code) {
             return '';
         }
 
-        if (wp_remote_retrieve_response_code($response) !== 200) {
-            if (defined('WP_DEBUG') && WP_DEBUG) {
-                error_log('IP Geolocation Error: Non-200 response code');
-            }
-            return '';
-        }
+        $countries = oopspam_get_isocountries();
 
-        $body = wp_remote_retrieve_body($response);
-        if (empty($body)) {
-            return '';
-        }
-
-        $data = json_decode($body, true);
-        if (isset($data['country_code'])) {
-            $country_code = strtolower($data['country_code']);
-            $countries = oopspam_get_isocountries();
-            return isset($countries[$country_code]) ? $countries[$country_code] : 'Unknown';
-        }
-
-        return '';
+        return isset($countries[$code]) ? $countries[$code] : 'Unknown';
     }
 
     /**

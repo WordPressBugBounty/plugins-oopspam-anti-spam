@@ -573,6 +573,146 @@ function oopspamantispam_get_ip() {
     return $ipaddress;
 }
 
+/** Normalise a country code to lowercase ISO alpha-2, or '' when unknown. */
+function oopspam_normalize_country_code($code)
+{
+    if (!is_string($code)) {
+        return '';
+    }
+
+    $code = strtolower(trim($code));
+
+    if (!preg_match('/^[a-z]{2}$/', $code)) {
+        return '';
+    }
+
+    if (in_array($code, array('xx', 't1'), true)) {
+        return '';
+    }
+
+    return $code;
+}
+
+/** Remember the country the API reported for the entry being logged. */
+function oopspam_set_last_country_code($code)
+{
+    $GLOBALS['oopspam_last_country_code'] = oopspam_normalize_country_code($code);
+}
+
+/** Country the API reported for the entry being logged, or ''. */
+function oopspam_get_last_country_code()
+{
+    return isset($GLOBALS['oopspam_last_country_code']) ? $GLOBALS['oopspam_last_country_code'] : '';
+}
+
+/** Country reported by the CDN for the current request, or ''. */
+function oopspam_request_country_code()
+{
+    if (!empty($_SERVER['HTTP_CF_IPCOUNTRY'])) {
+        return oopspam_normalize_country_code(wp_unslash($_SERVER['HTTP_CF_IPCOUNTRY']));
+    }
+
+    return '';
+}
+
+/** Resolve an IP's country locally: CDN header, filter, then stored entries. */
+function oopspam_get_country_code_for_ip($ip)
+{
+    $ip = trim((string) $ip);
+
+    if ('' === $ip) {
+        return '';
+    }
+
+    // Private and reserved addresses have no country.
+    if (filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE) === false) {
+        return '';
+    }
+
+    if ($ip === oopspamantispam_get_ip()) {
+        $request_country = oopspam_request_country_code();
+
+        if ('' !== $request_country) {
+            return $request_country;
+        }
+    }
+
+    $cache_key = 'oopspam_geo_' . md5($ip);
+    $cached = get_transient($cache_key);
+
+    if (is_string($cached)) {
+        return $cached; // An empty string is a cached miss.
+    }
+
+    /** Filters the resolved country so sites can plug in a local GeoIP database. */
+    $code = oopspam_normalize_country_code(apply_filters('oopspam_geo_country_code', '', $ip));
+
+    if ('' === $code) {
+        $code = oopspam_get_stored_country_for_ip($ip);
+    }
+
+    set_transient($cache_key, $code, '' === $code ? HOUR_IN_SECONDS : 30 * DAY_IN_SECONDS);
+
+    return $code;
+}
+
+/** Last country stored for this IP by an earlier submission. */
+function oopspam_get_stored_country_for_ip($ip)
+{
+    $ip = trim((string) $ip);
+
+    if ('' === $ip) {
+        return '';
+    }
+
+    global $wpdb;
+
+    $tables = array(
+        $wpdb->prefix . 'oopspam_frm_spam_entries',
+        $wpdb->prefix . 'oopspam_frm_ham_entries',
+    );
+
+    // Column may not exist yet if dbDelta has not run; never error out.
+    $suppress = $wpdb->suppress_errors(true);
+
+    foreach ($tables as $table) {
+        $code = $wpdb->get_var($wpdb->prepare(
+            "SELECT country FROM " . esc_sql($table) . " WHERE ip = %s AND country IS NOT NULL AND country <> '' ORDER BY id DESC LIMIT 1",
+            $ip
+        ));
+
+        if (is_string($code) && '' !== $code) {
+            $wpdb->suppress_errors($suppress);
+
+            return oopspam_normalize_country_code($code);
+        }
+    }
+
+    $wpdb->suppress_errors($suppress);
+
+    return '';
+}
+
+/** Country code to store with an entry. */
+function oopspam_entry_country_code($frmEntry)
+{
+    if (isset($frmEntry['Country'])) {
+        $code = oopspam_normalize_country_code($frmEntry['Country']);
+
+        if ('' !== $code) {
+            return $code;
+        }
+    }
+
+    $code = oopspam_get_last_country_code();
+
+    if ('' !== $code) {
+        return $code;
+    }
+
+    return oopspam_request_country_code();
+}
+
 function oopspam_store_spam_submission($frmEntry, $reason)
 {
     // Check if constant is defined in wp-config.php
@@ -598,6 +738,7 @@ function oopspam_store_spam_submission($frmEntry, $reason)
     $data = array(
         'message' => $frmEntry["Message"],
         'ip' => $frmEntry["IP"],
+        'country' => oopspam_entry_country_code($frmEntry),
         'email' => $frmEntry["Email"],
         'score' => $frmEntry["Score"],
         'raw_entry' => $enriched_raw_entry,
@@ -605,7 +746,7 @@ function oopspam_store_spam_submission($frmEntry, $reason)
         'reason' => $reason,
         'date' => current_time('mysql', true)
     );
-    $format = array('%s', '%s', '%s', '%d', '%s', '%s', '%s', '%s');
+    $format = array('%s', '%s', '%s', '%s', '%d', '%s', '%s', '%s', '%s');
     $wpdb->insert($table_name, $data, $format);
 
     // Check threshold-based spam report and send immediately if threshold is met
@@ -835,6 +976,7 @@ function oopspam_store_ham_submission($frmEntry)
     $data = array(
         'message' => $frmEntry["Message"],
         'ip' => $frmEntry["IP"],
+        'country' => oopspam_entry_country_code($frmEntry),
         'email' => $frmEntry["Email"],
         'score' => $frmEntry["Score"],
         'raw_entry' => $enriched_raw_entry,
@@ -842,7 +984,7 @@ function oopspam_store_ham_submission($frmEntry)
         'gclid' => $gclid,
         'date' => current_time('mysql', true)
     );
-    $format = array('%s', '%s', '%s', '%d', '%s', '%s', '%s', '%s');
+    $format = array('%s', '%s', '%s', '%s', '%d', '%s', '%s', '%s', '%s');
     $wpdb->insert($table_name, $data, $format);
 
 }

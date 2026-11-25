@@ -609,9 +609,20 @@ function oopspamantispam_settings_init()
     );
 
     register_setting('oopspamantispam-settings-group', 'oopspamantispam_settings');
-    register_setting('oopspamantispam-settings-group', 'oopspam_countryallowlist');
-    register_setting('oopspamantispam-settings-group', 'oopspam_countryblocklist');
-    register_setting('oopspamantispam-settings-group', 'oopspam_country_always_allow');
+
+    // The country fields are only rendered when IP analysis is enabled. Saving the
+    // General tab while they are hidden would overwrite the saved lists with NULL,
+    // so they are only registered when they can actually be submitted.
+    $country_privacy_options = get_option('oopspamantispam_privacy_settings');
+    $country_fields_hidden = isset($country_privacy_options['oopspam_is_check_for_ip'])
+        && ($country_privacy_options['oopspam_is_check_for_ip'] === true || $country_privacy_options['oopspam_is_check_for_ip'] === 'on');
+
+    if (!$country_fields_hidden) {
+        register_setting('oopspamantispam-settings-group', 'oopspam_countryallowlist');
+        register_setting('oopspamantispam-settings-group', 'oopspam_countryblocklist');
+        register_setting('oopspamantispam-settings-group', 'oopspam_country_always_allow');
+    }
+
     register_setting('oopspamantispam-settings-group', 'oopspam_languageallowlist');
     register_setting('oopspamantispam-settings-group', 'oopspam_admin_emails');
 

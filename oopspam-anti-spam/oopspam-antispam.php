@@ -3,7 +3,7 @@
  * Plugin Name: oopspam Anti-Spam
  * Plugin URI: https://www.oopspam.com/
  * Description: Stop bots and manual spam from reaching you in comments & contact forms. All with high accuracy, accessibility, and privacy.
- * Version: 1.2.90
+ * Version: 1.2.91
  * Author: oopspam
  * Author URI: https://www.oopspam.com/
  * URI: https://www.oopspam.com/
@@ -893,6 +893,9 @@ function oopspam_isRateLimitingEnabled() {
 
 function oopspamantispam_call_OOPSpam($commentText, $commentIP, $email, $returnReason, $type, $metadata = '')
 {
+    // Reset the country remembered for the entry about to be logged.
+    oopspam_set_last_country_code('');
+
     // Get rate limiting settings
     $rtOptions = get_option('oopspamantispam_ratelimit_settings');
 
@@ -1070,33 +1073,19 @@ function oopspamantispam_call_OOPSpam($commentText, $commentIP, $email, $returnR
     
     // Check if submission is from an always allowed country
     if (!empty($commentIP) && !empty($countryAlwaysAllowSetting)) {
-        $args = array(
-            'timeout' => 5,
-            'redirection' => 5,
-            'httpversion' => '1.1',
-            'blocking' => true,
-            'sslverify' => true
-        );
+        $country_code = oopspam_get_country_code_for_ip($commentIP);
+        $allowed_countries = array_map('strtolower', array_map('strval', $countryAlwaysAllowSetting));
 
-        $response = wp_remote_get("https://reallyfreegeoip.org/json/{$commentIP}", $args);
-        
-        if (!is_wp_error($response) && wp_remote_retrieve_response_code($response) === 200) {
-            $body = wp_remote_retrieve_body($response);
-            $data = json_decode($body, true);
-            if (isset($data['country_code']) && !empty($data['country_code'])) {
-                $country_code = strtolower($data['country_code']);
-                if (!empty($country_code) && in_array($country_code, $countryAlwaysAllowSetting)) {
-                    if ($returnReason) {
-                        $reason = [
-                            "Score" => 0,
-                            "isItHam" => true,
-                            "Reason" => "Allowed due to always Trusted Country setting"
-                        ];
-                        return $reason;
-                    }
-                    return true;
-                }
+        if ('' !== $country_code && in_array($country_code, $allowed_countries, true)) {
+            if ($returnReason) {
+                $reason = [
+                    "Score" => 0,
+                    "isItHam" => true,
+                    "Reason" => "Allowed due to always Trusted Country setting"
+                ];
+                return $reason;
             }
+            return true;
         }
     }
 
@@ -1123,16 +1112,17 @@ function oopspamantispam_call_OOPSpam($commentText, $commentIP, $email, $returnR
         $email = "";
     }
 
-    // Allow devs to apply custom filter and return a score
-    // @return $filtered_score: 0 for ham, 6 for spam
+    // Dev filter: 0-2 = ham, 3+ = spam. The default return is the message itself.
     $filtered_score = apply_filters('oopspam_check_for_spam', $commentText, $commentIP, $email);
-    if (!empty($filtered_score) && $filtered_score != $commentText) {
+    if (is_numeric($filtered_score) && $filtered_score !== $commentText) {
 
-        $isItHam = $filtered_score < 3 ? true : false;
+        $filtered_score = (float) $filtered_score;
+        $isItHam = $filtered_score < 3;
         if ($returnReason) {
             $reason = [
                 "Score" => $filtered_score,
                 "isItHam" => $isItHam,
+                "Reason" => "Blocked by the oopspam_check_for_spam filter",
             ];
             return $reason;
         }
@@ -1200,6 +1190,25 @@ function oopspamantispam_call_OOPSpam($commentText, $commentIP, $email, $returnR
 
             $response = json_decode($response['body'], true);
             $api_reason = extractReasonFromAPIResponse($response, $countryallowlistSetting, $countryblocklistSetting);
+
+            // Country reported by the API; older responses omit it.
+            oopspam_set_last_country_code(isset($response['Details']['ipCountry']) ? $response['Details']['ipCountry'] : '');
+
+            // Trusted Countries, using the country the API reported.
+            if (!empty($countryAlwaysAllowSetting) && '' !== oopspam_get_last_country_code()) {
+                $allowed_countries = array_map('strtolower', array_map('strval', $countryAlwaysAllowSetting));
+
+                if (in_array(oopspam_get_last_country_code(), $allowed_countries, true)) {
+                    if ($returnReason) {
+                        return [
+                            "Score" => 0,
+                            "isItHam" => true,
+                            "Reason" => "Allowed due to always Trusted Country setting"
+                        ];
+                    }
+                    return true;
+                }
+            }
 
             $contextDetectionOptions = get_option('oopspamantispam_contextai_settings');
             $contextualEnabled = isset($contextDetectionOptions['oopspam_is_contextai_enabled']) ? true : false;
