@@ -8,7 +8,7 @@ class AsyncProcessor {
 
     public static function process_bulk_entries() {
         try {
-            if (!current_user_can('edit_pages')) {
+            if (!current_user_can('manage_options')) {
                 wp_send_json_error('Permission denied');
             }
 

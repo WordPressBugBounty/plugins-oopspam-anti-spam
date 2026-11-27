@@ -57,6 +57,12 @@ class OOPSpam_RateLimiter {
     public function checkLimit($identifier, $type = 'ip') {
         static $cron_ensured = false;
 
+        // No identifier captured (IP analysis disabled, form without an email
+        // field): skip, otherwise every such submission shares one counter.
+        if ('' === trim((string) $identifier)) {
+            return true;
+        }
+
         // Schedule clean up if not set (only once per request)
         if (!$cron_ensured && !wp_next_scheduled($this->cron_hook)) {
             $cron_ensured = true;
@@ -81,14 +87,15 @@ class OOPSpam_RateLimiter {
         }
 
         // Atomic upsert: insert a new row or increment the counter.
-        // The CASE resets attempts to 1 when the last_attempt is older than 1 hour.
+        // attempts and first_attempt read last_attempt before it is overwritten,
+        // so a stale row (older than 1 hour) starts a new window at 1.
         $wpdb->query($wpdb->prepare(
             "INSERT INTO `{$table_name}` (identifier, type, first_attempt, last_attempt, attempts)
             VALUES (%s, %s, %s, %s, 1)
             ON DUPLICATE KEY UPDATE
                 attempts = CASE WHEN last_attempt > %s THEN attempts + 1 ELSE 1 END,
-                last_attempt = CASE WHEN last_attempt > %s THEN %s ELSE last_attempt END,
-                first_attempt = CASE WHEN last_attempt > %s THEN first_attempt ELSE %s END",
+                first_attempt = CASE WHEN last_attempt > %s THEN first_attempt ELSE %s END,
+                last_attempt = %s",
             $identifier,
             $type,
             $now,
@@ -96,7 +103,6 @@ class OOPSpam_RateLimiter {
             $one_hour_ago,
             $one_hour_ago,
             $now,
-            $one_hour_ago,
             $now
         ));
 

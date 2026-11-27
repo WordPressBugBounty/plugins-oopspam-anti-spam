@@ -4,6 +4,7 @@ namespace OOPSPAM\Integrations;
 
 add_filter('gform_entry_is_spam', 'OOPSPAM\Integrations\oopspamantispam_gform_check_spam', 999, 3);
 add_filter('gform_confirmation', 'OOPSPAM\Integrations\oopspamantispam_gform_confirmation', 11, 3);
+add_filter('gform_notes_avatar', 'OOPSPAM\Integrations\oopspamantispam_gform_note_avatar', 10, 2);
 
 add_action( 'gform_partialentries_post_entry_saved', 'OOPSPAM\Integrations\oopspamantispam_gpartialentries_check_spam', 10, 2 );
 
@@ -24,7 +25,7 @@ function oopspamantispam_gpartialentries_check_spam( $partial_entry, $form ) {
             $excludedFormIdsSanitized = sanitize_text_field(trim($options['oopspam_gf_exclude_form']));
             $excludedFormIds = array_map('trim', explode(',', $excludedFormIdsSanitized));
             if (in_array($form['id'], $excludedFormIds)) {
-                return $is_spam;
+                return;
             }
         }
 
@@ -32,7 +33,7 @@ function oopspamantispam_gpartialentries_check_spam( $partial_entry, $form ) {
 
         $detectionResult = oopspamantispam_call_OOPSpam($escapedMsg, $userIP, $email, true, "gravity");
         if (!isset($detectionResult["isItHam"])) {
-            return $is_spam;
+            return;
         }
 
         $frmEntry = [
@@ -46,7 +47,7 @@ function oopspamantispam_gpartialentries_check_spam( $partial_entry, $form ) {
 
         if (!$detectionResult["isItHam"]) {
             // It's spam, store the submission
-            oopspam_store_spam_submission($frmEntry, $detectionResult["Reason"]);
+            oopspam_store_spam_submission($frmEntry, isset($detectionResult["Reason"]) ? $detectionResult["Reason"] : '');
             $submission_id = rgar($partial_entry, 'id');
             \GFFormsModel::change_entry_status( $submission_id, 'trash' );
         }
@@ -73,20 +74,49 @@ function marked_as_spam($entry_id, $property_value, $previous_value)
 {
     $should_report = ($property_value == 'spam') || ($property_value == 'active' && $previous_value == 'spam');
 
-    if ($should_report) {
-        $entry = \GFAPI::get_entry($entry_id);
-        $form = \GFAPI::get_form(rgar($entry, 'form_id'));
-        $extractedData = extractData($form, $entry);
-
-        $is_spam = ($property_value == 'spam');
-
-        oopspamantispam_report_OOPSpam(
-            $extractedData['message'],
-            $extractedData['ip'],
-            $extractedData['email'],
-            $is_spam
-        );
+    if (!$should_report) {
+        return;
     }
+
+    $entry = \GFAPI::get_entry($entry_id);
+    $form = \GFAPI::get_form(rgar($entry, 'form_id'));
+    $extractedData = extractData($form, $entry);
+
+    $is_spam = ($property_value == 'spam');
+
+    $report = oopspamantispam_report_OOPSpam(
+        $extractedData['message'],
+        $extractedData['ip'],
+        $extractedData['email'],
+        $is_spam
+    );
+
+    if ($is_spam || 'success' !== $report) {
+        return;
+    }
+
+    // Marked as not spam inside Gravity Forms: mirror our own "Not spam" action.
+    global $wpdb;
+
+    $log_table = $wpdb->prefix . 'oopspam_frm_spam_entries';
+    $email = isset($extractedData['email']) ? (string) $extractedData['email'] : '';
+
+    if ('' !== $email) {
+        $log_id = $wpdb->get_var(
+            $wpdb->prepare(
+                "SELECT id FROM {$log_table} WHERE form_id = %s AND email = %s ORDER BY id DESC LIMIT 1",
+                \oopspam_format_form_id($form['id'], $form['title'], 'gravity'),
+                $email
+            )
+        );
+
+        if ($log_id) {
+            $wpdb->update($log_table, array('reported' => true), array('ID' => absint($log_id)), array('%d'), array('%d'));
+        }
+    }
+
+    oopspam_add_manual_moderation_entry('mm_allowed_emails', $email, true);
+    oopspam_add_manual_moderation_entry('mm_allowed_ips', isset($extractedData['ip']) ? (string) $extractedData['ip'] : '');
 }
 
 function oopspamantispam_gform_check_spam($is_spam, $form, $entry)
@@ -127,9 +157,16 @@ function oopspamantispam_gform_check_spam($is_spam, $form, $entry)
 
         if (!$detectionResult["isItHam"]) {
             // It's spam, store the submission
-            oopspam_store_spam_submission($frmEntry, $detectionResult["Reason"]);
+            $spam_reason = isset($detectionResult["Reason"]) ? (string) $detectionResult["Reason"] : '';
+            oopspam_store_spam_submission($frmEntry, $spam_reason);
+
+            // Shown on the entry page in Gravity Forms' "Spam" box.
             if (method_exists('GFCommon', 'set_spam_filter')) {
-                \GFCommon::set_spam_filter(rgar($form, 'id'), 'OOPSpam Spam Protection', "The submission has a spam score of " . $detectionResult["Score"] . " , which is higher than the threshold of " . oopspamantispam_get_spamscore_threshold());
+                $spam_message = '' !== $spam_reason
+                    ? sprintf('%s (spam score %s)', $spam_reason, $detectionResult["Score"])
+                    : sprintf('Spam score %s is above the threshold of %s', $detectionResult["Score"], oopspamantispam_get_spamscore_threshold());
+
+                \GFCommon::set_spam_filter(rgar($form, 'id'), 'oopspam Anti-Spam', $spam_message);
             }
             return true; // Mark as spam
         } else {
@@ -208,5 +245,86 @@ function extractData($form, $entry)
         'message' => $message,
         'ip' => $userIP,
         'email' => $email
+    );
+}
+
+/**
+ * Trigger the form's Gravity Forms notifications for a log entry marked as not spam.
+ *
+ * @param int $id Log entry ID.
+ * @return bool True when Gravity Forms sent the notification.
+ */
+function oopspamantispam_gform_notify_not_spam($id)
+{
+    if (!class_exists('\GFAPI') || !method_exists('\GFAPI', 'send_notifications')) {
+        return false;
+    }
+
+    global $wpdb;
+
+    $spamEntry = $wpdb->get_row(
+        $wpdb->prepare(
+            "SELECT form_id, raw_entry FROM {$wpdb->prefix}oopspam_frm_spam_entries WHERE id = %s",
+            $id
+        )
+    );
+
+    if (!$spamEntry) {
+        return false;
+    }
+
+    $form = \oopspam_parse_form_id(isset($spamEntry->form_id) ? $spamEntry->form_id : '');
+
+    if ('Gravity Forms' !== $form['integration'] || empty($form['id'])) {
+        return false;
+    }
+
+    $raw_entry = json_decode(isset($spamEntry->raw_entry) ? (string) $spamEntry->raw_entry : '', true);
+
+    // Entries are stored as {"form_fields": {...}, "request_metadata": {...}}.
+    if (is_array($raw_entry) && isset($raw_entry['form_fields']) && is_array($raw_entry['form_fields'])) {
+        $raw_entry = $raw_entry['form_fields'];
+    }
+
+    $gf_entry = is_array($raw_entry) && !empty($raw_entry['id']) ? \GFAPI::get_entry(absint($raw_entry['id'])) : null;
+
+    // Entry is gone or belongs to another form: fall back to our own email.
+    if (is_wp_error($gf_entry) || !is_array($gf_entry)
+        || !isset($gf_entry['form_id'])
+        || (string) $gf_entry['form_id'] !== (string) $form['id']) {
+        return false;
+    }
+
+    $gf_form = \GFAPI::get_form($form['id']);
+
+    if (!is_array($gf_form)) {
+        return false;
+    }
+
+    $event = apply_filters('oopspam_gravity_forms_not_spam_event', 'form_submission', $gf_form, $gf_entry);
+    $sent = \GFAPI::send_notifications($gf_form, $gf_entry, $event);
+
+    // No notification configured for the event: fall back to our own email.
+    return !empty($sent);
+}
+
+/**
+ * Show the oopspam mark on the notes our plugin leaves in Gravity Forms.
+ *
+ * @param string   $avatar Note avatar HTML.
+ * @param \stdClass $note   The entry note.
+ * @return string
+ */
+function oopspamantispam_gform_note_avatar($avatar, $note)
+{
+    $note = (array) $note;
+
+    if (!isset($note['user_name']) || 'oopspam Anti-Spam' !== $note['user_name']) {
+        return $avatar;
+    }
+
+    return sprintf(
+        '<img src="%s" alt="oopspam Anti-Spam" width="40" height="40" />',
+        esc_url(plugins_url('assets/oopspam-logo.svg', dirname(__DIR__) . '/oopspam-antispam.php'))
     );
 }

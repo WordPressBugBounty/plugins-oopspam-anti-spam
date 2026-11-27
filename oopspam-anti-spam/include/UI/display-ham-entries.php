@@ -816,18 +816,18 @@ class Ham_Entries extends \WP_List_Table {
 	}
 
 	public function process_bulk_action() {
-    // Security check
-    if (isset($_POST['_wpnonce']) && !empty($_POST['_wpnonce'])) {
-        $nonce = filter_input(INPUT_POST, '_wpnonce', FILTER_UNSAFE_RAW);
-        $nonce = sanitize_text_field($nonce);
-        if (!wp_verify_nonce($nonce, 'bulk-' . $this->_args['plural'])) {
-            wp_die('Security check failed!');
-        }
-    }
-
     $action = $this->current_action();
-	if (in_array($action, ['bulk-delete', 'bulk-report', 'bulk-undo-report'])) {
-        $entry_ids = isset($_POST['bulk-delete']) ? array_map('absint', $_POST['bulk-delete']) : array();
+	if (in_array($action, ['bulk-delete', 'bulk-report', 'bulk-undo-report'], true)) {
+        // Security check: the nonce is always required for bulk actions.
+        $nonce = isset($_POST['_wpnonce']) ? sanitize_key(wp_unslash($_POST['_wpnonce'])) : '';
+        if (!wp_verify_nonce($nonce, 'bulk-' . $this->_args['plural'])) {
+            wp_die(esc_html__('Security check failed!', 'oopspam-anti-spam'), '', array('response' => 403));
+        }
+        if (!current_user_can('manage_options')) {
+            wp_die(esc_html__('Insufficient permissions.', 'oopspam-anti-spam'), '', array('response' => 403));
+        }
+
+        $entry_ids = isset($_POST['bulk-delete']) ? array_filter(array_map('absint', (array) $_POST['bulk-delete'])) : array();
         if (!empty($entry_ids)) {
             // Add JavaScript for async processing
             add_action('admin_footer', function() use ($entry_ids, $action) {
@@ -847,7 +847,7 @@ class Ham_Entries extends \WP_List_Table {
                 </style>
                 <script type="text/javascript">
                 jQuery(document).ready(function($) {
-                    let remainingIds = <?php echo json_encode($entry_ids); ?>;
+                    let remainingIds = <?php echo wp_json_encode(array_values($entry_ids)); ?>;
                     let processed = 0;
                     let total = remainingIds.length;
                     
@@ -871,9 +871,9 @@ class Ham_Entries extends \WP_List_Table {
                             type: 'POST',
                             data: {
                                 action: 'process_bulk_entries',
-                                nonce: '<?php echo wp_create_nonce('bulk-entries'); ?>',
+                                nonce: <?php echo wp_json_encode(wp_create_nonce('bulk-entries')); ?>,
                                 entry_ids: remainingIds,
-                                bulk_action: '<?php echo $action; ?>',
+                                bulk_action: <?php echo wp_json_encode($action); ?>,
                                 entry_type: 'ham'
                             },
                             success: function(response) {

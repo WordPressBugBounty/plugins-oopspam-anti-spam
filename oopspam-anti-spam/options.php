@@ -6803,16 +6803,13 @@ function oopspamantispam_options_page()
     if (!$oopvulns_active && !$oopvulns_dismissed) :
         $oopvulns_nonce = wp_create_nonce('oopspam_dismiss_oopvulns');
     ?>
-    <div id="oopspam-oopvulns-notice" style="background: linear-gradient(135deg, #FBF6ED 0%, #ffffff 100%); border: 1px solid rgba(252, 221, 86, 0.4); border-left: 4px solid #FCDD56; padding: 16px 20px; margin: 15px 0; border-radius: 12px; display: flex; align-items: center; justify-content: space-between; gap: 16px; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);">
-        <div style="display: flex; align-items: center; gap: 14px; flex: 1;">
-            <span style="font-size: 26px; line-height: 1;">✨</span>
-            <div>
-                <strong style="font-size: 14px; color: #000000;">OOPVulns – Vulnerability Scanner</strong> <?php esc_html_e('is officially out on WordPress.org.', 'oopspam-anti-spam'); ?><br>
-                <span style="color: #666666; font-size: 13px;"><?php esc_html_e('Scan your WordPress core, plugins, and themes for known vulnerabilities. Free for all oopspam customers.', 'oopspam-anti-spam'); ?></span>
-            </div>
+    <div id="oopspam-oopvulns-notice" style="background: #FBF6ED; border: 1px solid rgba(252, 221, 86, 0.6); border-left: 4px solid #FCDD56; padding: 14px 18px; margin: 15px 0; border-radius: 10px; display: flex; align-items: center; justify-content: space-between; gap: 16px;">
+        <div style="flex: 1;">
+            <strong style="font-size: 14px; color: #000000;">OOPVulns: Vulnerability Scanner</strong><br>
+            <span style="color: #666666; font-size: 13px;"><?php esc_html_e('Scan WordPress core, plugins and themes for known vulnerabilities. Free for oopspam customers.', 'oopspam-anti-spam'); ?></span>
         </div>
         <div style="display: flex; align-items: center; gap: 10px; flex-shrink: 0;">
-            <a href="<?php echo esc_url(admin_url('plugin-install.php?s=oopvulns+vulnerability+scanner&tab=search&type=term')); ?>" style="background: #000000; color: #FCDD56; border: 1px solid #000000; border-radius: 8px; padding: 8px 18px; font-weight: 600; font-size: 13px; text-decoration: none; white-space: nowrap; display: inline-block; transition: all 0.25s ease; box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);"><?php esc_html_e('Install the plugin', 'oopspam-anti-spam'); ?></a>
+            <a href="<?php echo esc_url(admin_url('plugin-install.php?s=oopvulns+vulnerability+scanner&tab=search&type=term')); ?>" style="background: #FCDD56; color: #000000; border: 1px solid #000000; border-radius: 8px; padding: 8px 16px; font-weight: 600; font-size: 13px; text-decoration: none; white-space: nowrap; display: inline-block; transition: background 0.2s ease, color 0.2s ease;" onmouseover="this.style.background='#000000';this.style.color='#FCDD56'" onmouseout="this.style.background='#FCDD56';this.style.color='#000000'"><?php esc_html_e('Install the plugin', 'oopspam-anti-spam'); ?></a>
             <button type="button" id="oopspam-dismiss-oopvulns" style="background: none; border: none; cursor: pointer; color: #666666; font-size: 20px; line-height: 1; padding: 4px; transition: color 0.2s ease;" title="<?php esc_attr_e('Dismiss this notice', 'oopspam-anti-spam'); ?>" onmouseover="this.style.color='#000000'" onmouseout="this.style.color='#666666'">&times;</button>
         </div>
     </div>

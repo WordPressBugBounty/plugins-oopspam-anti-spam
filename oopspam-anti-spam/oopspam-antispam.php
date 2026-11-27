@@ -3,7 +3,7 @@
  * Plugin Name: oopspam Anti-Spam
  * Plugin URI: https://www.oopspam.com/
  * Description: Stop bots and manual spam from reaching you in comments & contact forms. All with high accuracy, accessibility, and privacy.
- * Version: 1.2.91
+ * Version: 1.2.92
  * Author: oopspam
  * Author URI: https://www.oopspam.com/
  * URI: https://www.oopspam.com/
@@ -1618,8 +1618,9 @@ function oopspamantispam_check_comment($approved, $commentdata)
     } else {
         // if Spam filtering is on and the OOPSpam Service considers it spam then mark it as spam
         $detectionResult = oopspamantispam_call_OOPSpam($content, $senderIp, $email, true, "comment");
+        // No verdict (e.g. no API key): keep WordPress' own approval status.
         if (!isset($detectionResult["isItHam"])) {
-            return;
+            return $approved;
         }
     }
    

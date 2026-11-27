@@ -1097,6 +1097,75 @@ function oopspam_get_request_metadata() {
 }
 
 /**
+ * Whether a form field name looks like a password or payment card field.
+ *
+ * @param string $name Field name, key or label.
+ * @return bool
+ */
+function oopspam_is_sensitive_field_name($name) {
+    if (!is_scalar($name)) {
+        return false;
+    }
+
+    $name = strtolower(trim((string) $name));
+    if ('' === $name) {
+        return false;
+    }
+
+    // Token boundaries keep look-alikes such as "passport", "card_note" or
+    // "acc_num_items" from being redacted.
+    $pattern = '/password|passwd|passphrase|user_pass([^a-z]|$)|(^|[^a-z])(pass|pwd|pw)\d*([^a-z]|$)'
+        . '|cvv|cvc|card[\s_\-]?(number|num|no|expiry|exp|code|cvv|cvc)([^a-z]|$)'
+        . '|(^|[^a-z])cc[\s_\-]?(num|number|exp|expiry|cvv|cvc)([^a-z]|$)'
+        . '|security[\s_\-]?code([^a-z]|$)|(account|routing)[\s_\-]?(number|num|no)([^a-z]|$)'
+        . '|(^|[^a-z])iban([^a-z]|$)/';
+
+    return (bool) preg_match($pattern, $name);
+}
+
+/**
+ * Replace password and payment card values in submitted form data.
+ *
+ * Handles the formats integrations store: plain key => value pairs,
+ * key => array('value' => ..., 'label' => ...) and lists of
+ * array('name' => ..., 'value' => ...). Values are replaced, not removed,
+ * so admins can still see that the field was submitted.
+ *
+ * @param mixed $data Decoded form data.
+ * @return mixed
+ */
+function oopspam_redact_sensitive_fields($data) {
+    if (!is_array($data)) {
+        return $data;
+    }
+
+    $redacted = '[redacted]';
+
+    // A field descriptor such as array('name' => 'pass1', 'value' => '...').
+    if (array_key_exists('value', $data)) {
+        foreach (array('name', 'key', 'label', 'id') as $label_key) {
+            if (isset($data[$label_key]) && oopspam_is_sensitive_field_name($data[$label_key])) {
+                $data['value'] = $redacted;
+                break;
+            }
+        }
+    }
+
+    foreach ($data as $key => $value) {
+        if (is_string($key) && 'value' !== $key && oopspam_is_sensitive_field_name($key)) {
+            $data[$key] = $redacted;
+            continue;
+        }
+
+        if (is_array($value)) {
+            $data[$key] = oopspam_redact_sensitive_fields($value);
+        }
+    }
+
+    return $data;
+}
+
+/**
  * Enriches a raw entry with HTTP headers and request metadata.
  *
  * @param string $raw_entry The original raw entry (JSON encoded form data)
@@ -1111,6 +1180,9 @@ function oopspam_enrich_raw_entry($raw_entry, $extra_request_metadata = array())
     if ($form_data === null) {
         $form_data = $raw_entry;
     }
+
+    // Never store passwords or payment card data in the entry logs.
+    $form_data = oopspam_redact_sensitive_fields($form_data);
     
     // Get request metadata
     $metadata = oopspam_get_request_metadata();

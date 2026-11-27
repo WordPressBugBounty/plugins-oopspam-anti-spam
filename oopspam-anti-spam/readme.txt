@@ -4,7 +4,7 @@ Link: https://www.oopspam.com/
 Tags: spam, anti-spam, antispam, spam-protection, spam blocker
 Requires at least: 4.6
 Tested up to: 7.1
-Stable tag: 1.2.91
+Stable tag: 1.2.92
 License: GPLv3 or later
 License URI: https://www.gnu.org/licenses/gpl-3.0.html
 
@@ -125,12 +125,22 @@ For advanced configuration options and detailed usage instructions, visit our [W
 
 
 == Changelog ==
+= 1.2.92 =
+* **FIX:** Rate limiting now works for submissions without an IP or email, and after periods of inactivity.
+* **FIX:** Comments are no longer auto-approved when no API key is set.
+* **FIX:** The "Entry Marked as Not Spam" email now lists only the submitted form fields.
+* **IMPROVEMENT:** [Gravity Forms] Spam notes now show the spam reason.
+* **IMPROVEMENT:** [Gravity Forms] Not spam entries now trigger Gravity Forms notifications.
+* **IMPROVEMENT:** [Gravity Forms] Un-spamming an entry in Gravity Forms also allowlists the sender.
+* **IMPROVEMENT:** [Gravity Forms] Marking an entry "Not Spam" moves it back to the Inbox and adds a note to the entry.
+* **IMPROVEMENT:** Hardened bulk actions on the entries screens.
+* **IMPROVEMENT:** Added an extra checks against saving sensitive fields in logs.
 = 1.2.91 =
-* **NEW:** Spam and Valid Entries now show the sender's country, reported by the oopspam API. Also included in CSV exports.
-* **FIX:** Removed the external IP geolocation service. Countries now come from the API and the Cloudflare header.
-* **FIX:** Saving the General tab no longer clears the country lists when "Do not analyze IP addresses" is enabled.
-* **FIX:** The `oopspam_check_for_spam` filter now honours `0` (ham) and logs a reason for filtered spam.
-* **FIX:** [WooCommerce] Blocked billing addresses and blocked emails/IPs now apply to returning customers too.
+* **NEW:** Spam and Valid Entries now show the sender's country. Also included in CSV exports.
+* **FIX:** Removed the external IP geolocation service.
+* **FIX:** Saving the General tab no longer clears the country lists when IP analysis is disabled.
+* **FIX:** The `oopspam_check_for_spam` filter now honours `0` (ham) and logs a reason.
+* **FIX:** [WooCommerce] Blocked billing addresses and emails/IPs now apply to returning customers.
 = 1.2.90 =
 * **NEW:** Spam Entries now show whether an IP was blocked as a VPN or a data center, and a notice explains the block when such an entry is marked as not spam.
 * **FIX:** IPv6 addresses now work in the Blocked and Allowed IPs lists.

@@ -495,9 +495,16 @@ public static function maybe_notify_not_spam($id) {
     }
     
     // Only send email if the setting is enabled
-    if (isset($misc_options['oopspam_email_admin_on_not_spam'])) {
-        self::notify_not_spam_entry($id);
+    if (!isset($misc_options['oopspam_email_admin_on_not_spam'])) {
+        return;
     }
+
+    // Gravity Forms entries are notified through the form's own notifications.
+    if (\OOPSPAM\Integrations\oopspamantispam_gform_notify_not_spam($id)) {
+        return;
+    }
+
+    self::notify_not_spam_entry($id);
 }
 
 /**
@@ -646,14 +653,27 @@ public static function notify_bulk_not_spam($entry_ids) {
         return;
     }
 
+    // Gravity Forms entries use the form's own notifications instead of this digest.
+    $digest_entries = array();
+
+    foreach ($spamEntries as $spamEntry) {
+        if (!\OOPSPAM\Integrations\oopspamantispam_gform_notify_not_spam($spamEntry->id)) {
+            $digest_entries[] = $spamEntry;
+        }
+    }
+
+    if (empty($digest_entries)) {
+        return;
+    }
+
     // Start building the email body
     $body = "<div style='font-family: Arial, sans-serif; max-width: 800px; margin: 0 auto;'>";
     $body .= "<h2 style='color: #28a745;'>Bulk Entries Marked as Not Spam</h2>";
     $body .= "<p style='background-color: #d4edda; border: 1px solid #c3e6cb; color: #155724; padding: 10px; border-radius: 4px;'>";
-    $body .= "<strong>Notice:</strong> " . count($spamEntries) . " form submissions were marked as 'not spam' and have been added to your allowlist.";
+    $body .= "<strong>Notice:</strong> " . count($digest_entries) . " form submissions were marked as 'not spam' and have been added to your allowlist.";
     $body .= "</p>";
 
-    foreach ($spamEntries as $index => $spamEntry) {
+    foreach ($digest_entries as $index => $spamEntry) {
         $body .= "<div style='border: 1px solid #ddd; margin: 20px 0; padding: 15px; border-radius: 5px;'>";
         $body .= "<h3 style='color: #333; margin-top: 0;'>Entry #" . ($index + 1) . " (ID: {$spamEntry->id})</h3>";
         
@@ -708,7 +728,7 @@ public static function notify_bulk_not_spam($entry_ids) {
     
     // Send emails
     if (!empty($to_array)) {
-        $subject = "Bulk Entries Marked as Not Spam (" . count($spamEntries) . " entries) - " . get_bloginfo('name');
+        $subject = "Bulk Entries Marked as Not Spam (" . count($digest_entries) . " entries) - " . get_bloginfo('name');
         $sent_to = [];
         
         foreach ($to_array as $recipient) {
@@ -754,7 +774,9 @@ private static function format_field_value($value) {
         if (empty($value)) {
             return '-';
         }
-        return implode(', ', array_map('esc_html', $value));
+
+        // Flatten nested values (e.g. multi-value fields) into readable text.
+        $value = oopspam_stringify_entry_value($value);
     }
     
     if (is_bool($value)) {
@@ -823,15 +845,29 @@ private static function process_form_fields($raw_entry) {
     if (!is_array($raw_entry)) {
         return $processed_fields;
     }
+
+    // Logged submissions are wrapped as {"form_fields": {...}, "request_metadata": {...}}.
+    if (isset($raw_entry['form_fields']) && is_array($raw_entry['form_fields'])) {
+        $raw_entry = $raw_entry['form_fields'];
+    }
+
+    // Entry bookkeeping written by the form plugin, not by the submitter.
+    $technical_keys = ['id', 'entry_id', 'form_id', 'status', 'ip', 'source_url', 'source_id', 'source_type', 'referrer', 'user_agent', 'created_by', 'currency', 'gclid', 'submission_speeds', 'request_metadata'];
     
     // Helper function to extract field data
-    $extract_field = function($key, $value) {
+    $extract_field = function($key, $value) use ($technical_keys) {
+        $match_key = strtolower((string) $key);
+
         // Skip internal/technical fields
-        $skip_prefixes = ['_', 'form_', 'post_', 'date_', 'is_', 'payment_', 'transaction_'];
+        $skip_prefixes = ['_', 'form_', 'post_', 'date_', 'is_', 'payment_', 'transaction_', 'utm_', 'session_'];
         foreach ($skip_prefixes as $prefix) {
-            if (strpos($key, $prefix) === 0) {
+            if (strpos($match_key, $prefix) === 0) {
                 return null;
             }
+        }
+
+        if (in_array($match_key, $technical_keys, true)) {
+            return null;
         }
         
         // Handle different value formats
@@ -878,7 +914,16 @@ private static function process_form_fields($raw_entry) {
         }
     }
     
-    return array_filter($processed_fields);
+    // Only list the fields the visitor actually filled in.
+    return array_values(array_filter($processed_fields, function ($field) {
+        $value = isset($field['value']) ? $field['value'] : null;
+
+        if (null === $value || (is_array($value) && empty($value))) {
+            return false;
+        }
+
+        return !(is_string($value) && '' === trim($value));
+    }));
 }
 
 	/**
@@ -894,7 +939,7 @@ private static function process_form_fields($raw_entry) {
 			$spamEntry = $wpdb->get_row(
 				$wpdb->prepare(
 					"
-						SELECT message, ip, email, raw_entry
+						SELECT message, ip, email, raw_entry, form_id
 						FROM $table
 						WHERE id = %s
 					",
@@ -936,6 +981,49 @@ private static function process_form_fields($raw_entry) {
 
 				oopspam_add_manual_moderation_entry('mm_allowed_emails', isset($spamEntry->email) ? $spamEntry->email : '', true);
 				oopspam_add_manual_moderation_entry('mm_allowed_ips', isset($spamEntry->ip) ? $spamEntry->ip : '');
+
+				// Move the matching Gravity Forms entry from Spam back to the Inbox.
+				$form = oopspam_parse_form_id(isset($spamEntry->form_id) ? $spamEntry->form_id : '');
+
+				if ('Gravity Forms' === $form['integration'] && class_exists('\GFAPI') && method_exists('\GFAPI', 'update_entry_property')) {
+					$raw_entry = json_decode(isset($spamEntry->raw_entry) ? (string) $spamEntry->raw_entry : '', true);
+
+					// Entries are stored as {"form_fields": {...}, "request_metadata": {...}}.
+					if (is_array($raw_entry) && isset($raw_entry['form_fields']) && is_array($raw_entry['form_fields'])) {
+						$raw_entry = $raw_entry['form_fields'];
+					}
+
+					$gf_entry_id = is_array($raw_entry) && isset($raw_entry['id']) ? absint($raw_entry['id']) : 0;
+
+					if ($gf_entry_id > 0) {
+						$gf_entry = \GFAPI::get_entry($gf_entry_id);
+
+						// Only touch the entry this log row belongs to.
+						if (!is_wp_error($gf_entry)
+							&& isset($gf_entry['form_id'])
+							&& (string) $gf_entry['form_id'] === (string) $form['id']) {
+							$was_spam = isset($gf_entry['status']) && 'spam' === $gf_entry['status'];
+
+							if ($was_spam) {
+								\GFAPI::update_entry_property($gf_entry_id, 'status', 'active');
+							}
+
+							// Leave a note on the entry so the change is traceable inside Gravity Forms.
+							$current_user = wp_get_current_user();
+							$actor = $current_user->display_name ? $current_user->display_name : 'an administrator';
+
+							\GFAPI::add_note(
+								$gf_entry_id,
+								0,
+								'oopspam Anti-Spam',
+								$was_spam
+									? sprintf('This entry has been marked as not spam in oopspam Anti-Spam by %s and moved from Spam to the Inbox.', $actor)
+									: sprintf('This entry has been marked as not spam in oopspam Anti-Spam by %s.', $actor),
+								'user'
+							);
+						}
+					}
+				}
 
 				// Send admin email notification if enabled
 				self::maybe_notify_not_spam($id);
@@ -1399,18 +1487,18 @@ private static function process_form_fields($raw_entry) {
 	}
 
 	public function process_bulk_action() {
-    // Security check
-    if (isset($_POST['_wpnonce']) && !empty($_POST['_wpnonce'])) {
-        $nonce = filter_input(INPUT_POST, '_wpnonce', FILTER_UNSAFE_RAW);
-        $nonce = sanitize_text_field($nonce);
-        if (!wp_verify_nonce($nonce, 'bulk-' . $this->_args['plural'])) {
-            wp_die('Security check failed!');
-        }
-    }
-
     $action = $this->current_action();
-	if (in_array($action, ['bulk-delete', 'bulk-report', 'bulk-undo-report'])) {
-        $entry_ids = isset($_POST['bulk-delete']) ? array_map('absint', $_POST['bulk-delete']) : array();
+	if (in_array($action, ['bulk-delete', 'bulk-report', 'bulk-undo-report'], true)) {
+        // Security check: the nonce is always required for bulk actions.
+        $nonce = isset($_POST['_wpnonce']) ? sanitize_key(wp_unslash($_POST['_wpnonce'])) : '';
+        if (!wp_verify_nonce($nonce, 'bulk-' . $this->_args['plural'])) {
+            wp_die(esc_html__('Security check failed!', 'oopspam-anti-spam'), '', array('response' => 403));
+        }
+        if (!current_user_can('manage_options')) {
+            wp_die(esc_html__('Insufficient permissions.', 'oopspam-anti-spam'), '', array('response' => 403));
+        }
+
+        $entry_ids = isset($_POST['bulk-delete']) ? array_filter(array_map('absint', (array) $_POST['bulk-delete'])) : array();
         if (!empty($entry_ids)) {
             // Add JavaScript for async processing
             add_action('admin_footer', function() use ($entry_ids, $action) {
@@ -1430,7 +1518,7 @@ private static function process_form_fields($raw_entry) {
                 </style>
                 <script type="text/javascript">
                 jQuery(document).ready(function($) {
-                    let remainingIds = <?php echo json_encode($entry_ids); ?>;
+                    let remainingIds = <?php echo wp_json_encode(array_values($entry_ids)); ?>;
                     let processed = 0;
                     let total = remainingIds.length;
                     
@@ -1454,9 +1542,9 @@ private static function process_form_fields($raw_entry) {
                             type: 'POST',
                             data: {
                                 action: 'process_bulk_entries',
-                                nonce: '<?php echo wp_create_nonce('bulk-entries'); ?>',
+                                nonce: <?php echo wp_json_encode(wp_create_nonce('bulk-entries')); ?>,
                                 entry_ids: remainingIds,
-                                bulk_action: '<?php echo $action; ?>',
+                                bulk_action: <?php echo wp_json_encode($action); ?>,
                                 entry_type: 'spam'
                             },
                             success: function(response) {
